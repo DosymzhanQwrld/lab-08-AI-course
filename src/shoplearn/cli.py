@@ -7,6 +7,7 @@ import json
 import math
 import sys
 from collections.abc import Callable, Sequence
+from pathlib import Path
 
 from . import checkpoint, evaluation
 from .training import Settings, new_run, train
@@ -44,9 +45,16 @@ HALF_LIFE = _float_in(lambda x: x > 0.0, "> 0 (or inf)", allow_inf=True)
 EPSILON = _float_in(lambda x: 0.0 <= x <= 1.0, "in [0, 1]")
 
 
+class _Parser(argparse.ArgumentParser):
+    """argparse, but a bad command line gives one line on stderr instead of the usage block."""
+
+    def error(self, message: str) -> None:  # type: ignore[override]
+        self.exit(2, f"{self.prog}: error: {message} (see '{self.prog} -h')\n")
+
+
 def build_parser() -> argparse.ArgumentParser:
     """The parser with its sub-commands."""
-    parser = argparse.ArgumentParser(
+    parser = _Parser(
         prog="python -m shoplearn",
         description="Q-learning for the Lab 07 shop, with checkpoints that resume exactly.")
     sub = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
@@ -112,11 +120,18 @@ def cmd_train(args: argparse.Namespace) -> int:
         if args.epsilon is not None:
             settings.epsilon = args.epsilon
         state = new_run(settings)
+    out = Path(args.out)
+    if out.is_dir():
+        raise UsageError(f"--out {args.out!r} is a folder, not a file")
+    if not out.absolute().parent.is_dir():
+        raise UsageError(f"--out {args.out!r}: the folder it should go in does not exist")
     state = train(state, args.days)
     try:
-        checkpoint.save(state, args.out)
+        checkpoint.save(state, out)
+    except PermissionError:
+        raise UsageError(f"cannot write {args.out!r}: permission denied") from None
     except OSError as exc:
-        raise UsageError(f"cannot write {args.out!r}: {exc.strerror or exc}") from None
+        raise UsageError(f"cannot write {args.out!r} ({type(exc).__name__})") from None
     print(f"trained {args.days} days (total {state.days_trained}), wrote {args.out}",
           file=sys.stderr)
     return 0
@@ -145,4 +160,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return args.func(args)
     except (checkpoint.CheckpointError, UsageError) as exc:
         print(f"shoplearn: error: {exc}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("shoplearn: interrupted, nothing written", file=sys.stderr)
+        return 130
+    except Exception as exc:  # last resort: a bug should still not show a traceback
+        print(f"shoplearn: unexpected error: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
