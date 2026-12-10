@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import sys
 from collections.abc import Callable, Sequence
 
-from . import checkpoint
+from . import checkpoint, evaluation
 from .training import Settings, new_run, train
 
 
@@ -65,6 +66,19 @@ def build_parser() -> argparse.ArgumentParser:
                    help="step-size half-life in visits, default 50, 'inf' allowed")
     p.add_argument("--epsilon", type=EPSILON, default=None, help="exploration, default 0.2")
     p.set_defaults(func=cmd_train)
+
+    p = sub.add_parser("evaluate", help="score the greedy policy of a checkpoint (JSON)")
+    p.add_argument("file", metavar="FILE", help="checkpoint to evaluate")
+    p.set_defaults(func=cmd_evaluate)
+
+    p = sub.add_parser("compare", help="run the three routes of Lab 07 (JSON)")
+    p.add_argument("--fee", type=_int_at_least(0), required=True,
+                   help="delivery fee (order_fixed_cost), integer >= 0")
+    p.add_argument("--days", type=_int_at_least(1), required=True,
+                   help="days of Q-learning per seed, integer >= 1")
+    p.add_argument("--n-seeds", type=_int_at_least(2), required=True,
+                   help="seeds 0 .. K-1, integer >= 2")
+    p.set_defaults(func=cmd_compare)
     return parser
 
 
@@ -105,6 +119,18 @@ def cmd_train(args: argparse.Namespace) -> int:
         raise UsageError(f"cannot write {args.out!r}: {exc.strerror or exc}") from None
     print(f"trained {args.days} days (total {state.days_trained}), wrote {args.out}",
           file=sys.stderr)
+    return 0
+
+
+def cmd_evaluate(args: argparse.Namespace) -> int:
+    """``evaluate``: one JSON object on standard output."""
+    print(json.dumps(evaluation.evaluate(checkpoint.load(args.file))))
+    return 0
+
+
+def cmd_compare(args: argparse.Namespace) -> int:
+    """``compare``: one JSON object on standard output."""
+    print(json.dumps(evaluation.compare(args.fee, args.days, args.n_seeds)))
     return 0
 
 
