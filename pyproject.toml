@@ -1,0 +1,24 @@
+[project]
+name = "shoplearn"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "DosymzhanQWorld", email = "dossymzhan.zhumabidenov@narxoz.kz" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "numpy==2.3.5",
+]
+
+[project.scripts]
+shoplearn = "shoplearn:main"
+
+[build-system]
+requires = ["uv_build>=0.13.12,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest==8.4.2",
+]
