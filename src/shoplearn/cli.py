@@ -58,6 +58,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--seed", type=_int_at_least(0), required=True,
                    help="seed of the run, integer >= 0")
     p.add_argument("--out", required=True, metavar="FILE", help="checkpoint to write")
+    p.add_argument("--resume", metavar="FILE", default=None,
+                   help="continue from this checkpoint (may be the same file as --out)")
     p.add_argument("--alpha", type=ALPHA, default=None, help="first step size, default 0.5")
     p.add_argument("--half-life", type=HALF_LIFE, default=None,
                    help="step-size half-life in visits, default 50, 'inf' allowed")
@@ -66,23 +68,55 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+class UsageError(Exception):
+    """A command that cannot be carried out as given. The message says why."""
+
+
+def _check_matches(args: argparse.Namespace, saved: Settings) -> None:
+    """With ``--resume``: every setting given on the command line must equal the saved one."""
+    given = {"--fee": (args.fee, saved.fee), "--seed": (args.seed, saved.seed),
+             "--alpha": (args.alpha, saved.alpha),
+             "--half-life": (args.half_life, saved.half_life),
+             "--epsilon": (args.epsilon, saved.epsilon)}
+    for flag, (value, stored) in given.items():
+        if value is not None and value != stored:
+            raise UsageError(f"{flag} {value:g} does not match the checkpoint ({stored:g}); "
+                             f"a resumed run keeps the settings it started with")
+
+
 def cmd_train(args: argparse.Namespace) -> int:
-    """``train``: start a run, play ``--days`` days, write ``--out``."""
-    settings = Settings(args.fee, args.seed)
-    if args.alpha is not None:
-        settings.alpha = args.alpha
-    if args.half_life is not None:
-        settings.half_life = args.half_life
-    if args.epsilon is not None:
-        settings.epsilon = args.epsilon
-    state = train(new_run(settings), args.days)
-    checkpoint.save(state, args.out)
+    """``train``: start or resume a run, play ``--days`` days, write ``--out``."""
+    if args.resume is not None:
+        state = checkpoint.load(args.resume)
+        _check_matches(args, state.settings)
+    else:
+        settings = Settings(args.fee, args.seed)
+        if args.alpha is not None:
+            settings.alpha = args.alpha
+        if args.half_life is not None:
+            settings.half_life = args.half_life
+        if args.epsilon is not None:
+            settings.epsilon = args.epsilon
+        state = new_run(settings)
+    state = train(state, args.days)
+    try:
+        checkpoint.save(state, args.out)
+    except OSError as exc:
+        raise UsageError(f"cannot write {args.out!r}: {exc.strerror or exc}") from None
     print(f"trained {args.days} days (total {state.days_trained}), wrote {args.out}",
           file=sys.stderr)
     return 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Entry point. Returns the exit code."""
+    """Entry point. Returns the exit code: 0 on success, 1 on an error, 2 on bad arguments.
+
+    Expected failures (a bad checkpoint, a mismatch, an unwritable file) end with one line on
+    standard error and no traceback.
+    """
     args = build_parser().parse_args(argv)
-    return args.func(args)
+    try:
+        return args.func(args)
+    except (checkpoint.CheckpointError, UsageError) as exc:
+        print(f"shoplearn: error: {exc}", file=sys.stderr)
+        return 1
